@@ -6,8 +6,8 @@ App developers should depend on the public package.
 
 ## Version and requirements
 
-Version `0.4.0` uses `callwave_flutter_platform_interface: ^0.4.0` and ships with
-`callwave_flutter: ^0.7.0`.
+Version `0.5.0` uses `callwave_flutter_platform_interface: ^0.5.0` and ships with
+`callwave_flutter: ^0.8.0`.
 
 - Dart `^3.11.0` and Flutter `>=3.41.0`.
 - Android API 26+: incoming and ongoing notifications, full-screen incoming call

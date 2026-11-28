@@ -6,8 +6,8 @@ App developers should depend on the public package.
 
 ## Version and requirements
 
-Version `0.4.0` is used by `callwave_flutter: ^0.7.0` and
-`callwave_flutter_method_channel: ^0.4.0`.
+Version `0.5.0` is used by `callwave_flutter: ^0.8.0` and
+`callwave_flutter_method_channel: ^0.5.0`.
 Requires Dart `^3.11.0` and Flutter `>=3.41.0`.
 
 ## Outgoing ringback contract

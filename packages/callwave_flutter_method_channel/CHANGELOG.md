@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-11-28
+
 ### Added
 
 - Remote cancellation on Android and iOS: a persisted record (24-hour TTL) shared by every engine in the process, checked before incoming presentation, accept/decline handling, accept confirmation, timeouts, missed-call marking, and restoration. Cancelled calls end without missed-call UI; iOS reports `.remoteEnded` to CallKit.
@@ -21,6 +23,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Android and iOS: tearing down a background engine no longer stops another engine's outgoing ringback or clears its activity.
 - Android: an event a failing listener could not take is delivered to the previous listener instead of waiting in the buffer.
 
+### Changed
+
+- Updated `callwave_flutter_platform_interface` to `^0.5.0` and the iOS podspec
+  version to `0.5.0`.
 
 ## [0.4.0] - 2026-11-04
 

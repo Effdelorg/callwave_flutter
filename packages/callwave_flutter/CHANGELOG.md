@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-11-28
+
 ### Added
 
 - `CallwaveFlutter.cancelCallRemotely(callId)` stops a ringing or connecting call the remote party hung up on (for example after a silent `call_cancelled` push). It closes native and Flutter call UI silently, with no missed-call UI, and emits one `ended` event with `CallEventExtraKeys.outcomeReasonRemoteCancelled` (`remote_cancelled`). Connected calls are left alone.
@@ -16,7 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - A failed or rejected accept for a remotely cancelled call now closes silently instead of marking the call missed.
-
+- Updated both federated dependencies to `^0.5.0`.
 
 ## [0.7.0] - 2026-11-04
 
