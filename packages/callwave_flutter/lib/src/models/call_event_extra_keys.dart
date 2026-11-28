@@ -58,6 +58,14 @@ abstract final class CallEventExtraKeys {
   static const String outcomeReasonIncomingPresentationFailed =
       'incoming_presentation_failed';
 
+  /// Value for [outcomeReason] on the single `ended` event emitted when
+  /// [CallwaveFlutter.cancelCallRemotely] closes a ringing or connecting call.
+  ///
+  /// The cancellation is silent: no missed-call notification is shown and
+  /// [CallSession.isRemotelyCancelled] is `true`, so a [CallwaveEngine] can skip
+  /// reporting the hangup to its backend.
+  static const String outcomeReasonRemoteCancelled = 'remote_cancelled';
+
   /// Value for [launchAction] when the user opened from the ongoing call
   /// notification (Android).
   static const String launchActionOpenOngoing =

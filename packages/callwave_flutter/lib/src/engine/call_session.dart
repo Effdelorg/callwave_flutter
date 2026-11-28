@@ -118,6 +118,7 @@ class CallSession extends ChangeNotifier {
   bool _acceptRequested = false;
   bool _declineRequested = false;
   bool _endRequested = false;
+  bool _remotelyCancelled = false;
   bool _startRequested = false;
   bool _answerEngineInvoked = false;
   bool _startEngineInvoked = false;
@@ -140,6 +141,13 @@ class CallSession extends ChangeNotifier {
   int get participantCount => _conferenceState.participants.length;
   bool get isEnded =>
       _state == CallSessionState.ended || _state == CallSessionState.failed;
+
+  /// Whether this session ended because the remote party cancelled it before
+  /// it connected (see [CallwaveFlutter.cancelCallRemotely]).
+  ///
+  /// Already `true` when [CallwaveEngine.onEndCall] runs, so engines can skip
+  /// reporting a hangup to their backend for a call the other side cancelled.
+  bool get isRemotelyCancelled => _remotelyCancelled;
 
   /// Whether UI observation can still contribute to outgoing ringback startup.
   /// Used by the built-in readiness wrapper to stop observing completed calls.
@@ -442,6 +450,9 @@ class CallSession extends ChangeNotifier {
           notifyListeners();
           return;
         }
+        _remotelyCancelled =
+            event.extra?[CallEventExtraKeys.outcomeReason] ==
+            CallEventExtraKeys.outcomeReasonRemoteCancelled;
         reportEnded();
         return;
       case CallEventType.declined:

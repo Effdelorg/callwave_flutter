@@ -33,6 +33,7 @@ object CallwaveConstants {
     const val EXTRA_CONNECTED_AT_MS = "connectedAtMs"
     const val EXTRA_EXPIRES_AT_MS = "expiresAtMs"
     const val EXTRA_OUTCOME_REASON = "outcomeReason"
+    const val OUTCOME_REMOTE_CANCELLED = "remote_cancelled"
     const val EXTRA_INCOMING_ACCEPT_STRATEGY = "incomingAcceptStrategy"
     const val EXTRA_OUTGOING_RINGBACK_REQUEST_ID = "outgoingRingbackRequestId"
     const val EXTRA_RINGBACK_START_MODE = "ringbackStartMode"

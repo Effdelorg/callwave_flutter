@@ -14,13 +14,31 @@ import com.callwave.flutter.methodchannel.CallwaveConstants
 import com.callwave.flutter.methodchannel.CallwaveRuntime
 import com.callwave.flutter.methodchannel.model.CallPayload
 import com.callwave.flutter.methodchannel.receiver.CallActionReceiver
+import java.lang.ref.WeakReference
 
 class FullScreenCallActivity : AppCompatActivity() {
+    private var shownCallId: String? = null
+
+    override fun onDestroy() {
+        shownCallId?.let { callId ->
+            if (openActivities[callId]?.get() === this) {
+                openActivities.remove(callId)
+            }
+        }
+        super.onDestroy()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         applyLockScreenFlags()
 
         val callId = intent.getStringExtra(CallwaveConstants.EXTRA_CALL_ID) ?: return finish()
+        CallwaveRuntime.ensureInitialized(applicationContext)
+        if (CallwaveRuntime.callManager.isCallRemotelyCancelled(callId)) {
+            return finish()
+        }
+        shownCallId = callId
+        openActivities[callId] = WeakReference(this)
         val callerName = intent.getStringExtra(CallwaveConstants.EXTRA_CALLER_NAME) ?: "Incoming call"
         val handle = intent.getStringExtra(CallwaveConstants.EXTRA_HANDLE) ?: ""
         val avatarUrl = intent.getStringExtra(CallwaveConstants.EXTRA_AVATAR_URL)
@@ -249,5 +267,16 @@ class FullScreenCallActivity : AppCompatActivity() {
 
     companion object {
         private const val TAG = "CallwaveFlutter"
+
+        // Main thread only (activity lifecycle and call manager both run there).
+        private val openActivities = HashMap<String, WeakReference<FullScreenCallActivity>>()
+
+        /** Closes the lock-screen incoming UI for [callId], if it is showing. */
+        fun finishForCall(callId: String) {
+            val activity = openActivities.remove(callId)?.get() ?: return
+            if (!activity.isFinishing && !activity.isDestroyed) {
+                activity.finish()
+            }
+        }
     }
 }

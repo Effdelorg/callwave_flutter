@@ -179,6 +179,18 @@ final class CallwaveMethodHandler {
       callManager.syncCallConnectedState(callId: callId, connectedAtMs: connectedAtMs)
       result(nil)
 
+    case "cancelCallRemotely", "isCallRemotelyCancelled":
+      let args = call.arguments as? [String: Any]
+      guard let callId = args?["callId"] as? String, !callId.isEmpty else {
+        result(FlutterError(code: "invalid_call_id", message: "callId is required", details: nil))
+        return
+      }
+      if call.method == "cancelCallRemotely" {
+        result(callManager.cancelCallRemotely(callId: callId))
+      } else {
+        result(callManager.isCallRemotelyCancelled(callId: callId))
+      }
+
     case "clearCallState":
       let args = call.arguments as? [String: Any]
       guard let callId = args?["callId"] as? String else {

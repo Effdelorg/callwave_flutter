@@ -10,6 +10,7 @@ final class IOSCallManager {
   private static let outcomeCallkitStartFailed = "callkit_start_failed"
   private static let outcomeCallkitEndFailed = "callkit_end_failed"
   private static let outcomeIncomingPresentationFailed = "incoming_presentation_failed"
+  private static let outcomeRemoteCancelled = "remote_cancelled"
 
   private let eventBridge: EventStreamBridge
   private let activeCallRegistry: ActiveCallRegistry
@@ -19,6 +20,7 @@ final class IOSCallManager {
   private let pendingStartupActionStore: PendingStartupActionStore
   private let ongoingCallStore: OngoingCallStore
   private let incomingCallStore: IncomingCallStore
+  private let remoteCancellationStore: RemoteCancellationStore
   // All manager state is main-queue only; CallKit completions default to a private queue.
   private let callController = CXCallController(queue: .main)
   private let delegate = CallKitProviderDelegate()
@@ -68,6 +70,7 @@ final class IOSCallManager {
     pendingStartupActionStore: PendingStartupActionStore = PendingStartupActionStore(),
     ongoingCallStore: OngoingCallStore = OngoingCallStore(),
     incomingCallStore: IncomingCallStore = IncomingCallStore(),
+    remoteCancellationStore: RemoteCancellationStore = RemoteCancellationStore(),
     backgroundValidatorRegistrationStore: BackgroundValidatorRegistrationStore =
       BackgroundValidatorRegistrationStore()
   ) {
@@ -78,6 +81,7 @@ final class IOSCallManager {
     self.pendingStartupActionStore = pendingStartupActionStore
     self.ongoingCallStore = ongoingCallStore
     self.incomingCallStore = incomingCallStore
+    self.remoteCancellationStore = remoteCancellationStore
     self.backgroundValidatorRegistrationStore = backgroundValidatorRegistrationStore
 
     let config = CXProviderConfiguration(localizedName: "Callwave")
@@ -107,6 +111,11 @@ final class IOSCallManager {
   }
 
   func showIncomingCall(_ payload: CallPayload) {
+    if isRemotelyCancelledBeforeConnect(callId: payload.callId) {
+      closeRemotelyCancelledCall(callId: payload.callId)
+      reportAndEndRemotelyCancelledIncomingCall(payload)
+      return
+    }
     guard activeCallRegistry.tryStart(callId: payload.callId) else {
       emit(callId: payload.callId, type: "declined", extra: payload.extra)
       return
@@ -150,8 +159,18 @@ final class IOSCallManager {
           )
         )
       } else {
-        self?.incomingCallStore.save(payload: payload, uuid: uuid, expiresAtMs: expiresAtMs)
-        self?.scheduleIncomingTimeout(payload: payload, uuid: uuid, expiresAtMs: expiresAtMs)
+        guard let self else { return }
+        guard self.uuidByCallId[payload.callId] == uuid else {
+          // The call ended before CallKit finished presenting it. Do not persist
+          // or arm a timeout for it; a remote cancellation must also end it here
+          // because CallKit may not have honoured the earlier end report.
+          if self.remoteCancellationStore.contains(callId: payload.callId) {
+            self.provider.reportCall(with: uuid, endedAt: Date(), reason: .remoteEnded)
+          }
+          return
+        }
+        self.incomingCallStore.save(payload: payload, uuid: uuid, expiresAtMs: expiresAtMs)
+        self.scheduleIncomingTimeout(payload: payload, uuid: uuid, expiresAtMs: expiresAtMs)
       }
     }
   }
@@ -238,6 +257,71 @@ final class IOSCallManager {
     outgoingRingbackReadiness.clear()
   }
 
+  /// Records `callId` as remotely cancelled and silently closes it while it is
+  /// ringing or connecting. A connected call is left alone and not recorded.
+  /// Returns true only when an active call was closed now.
+  ///
+  /// The manager is shared by every Flutter engine in the process, so a call made
+  /// from a background engine reaches the provider that reported the call.
+  func cancelCallRemotely(callId: String) -> Bool {
+    guard connectedAtMsByCallId[callId] == nil else {
+      return false
+    }
+    remoteCancellationStore.record(callId: callId)
+    return closeRemotelyCancelledCall(callId: callId)
+  }
+
+  func isCallRemotelyCancelled(callId: String) -> Bool {
+    remoteCancellationStore.contains(callId: callId)
+  }
+
+  private func isRemotelyCancelledBeforeConnect(callId: String) -> Bool {
+    connectedAtMsByCallId[callId] == nil && remoteCancellationStore.contains(callId: callId)
+  }
+
+  /// Ends `callId` in CallKit with `.remoteEnded` (no missed-call notification or
+  /// Recents "missed" entry). Emits one `ended` event only when it was active.
+  @discardableResult
+  private func closeRemotelyCancelledCall(callId: String) -> Bool {
+    guard connectedAtMsByCallId[callId] == nil else {
+      return false
+    }
+    let isActive = activeCallRegistry.activeCallIds().contains(callId) ||
+      payloadStore[callId] != nil ||
+      uuidByCallId[callId] != nil
+    guard isActive else {
+      incomingCallStore.clear(callId: callId)
+      return false
+    }
+    let payload = payloadStore[callId]
+    stopRingback(callId: callId)
+    cancelTimeout(callId: callId)
+    if let uuid = uuidByCallId[callId] {
+      provider.reportCall(with: uuid, endedAt: Date(), reason: .remoteEnded)
+      cleanup(callId: callId, uuid: uuid)
+    } else {
+      clearCallState(callId: callId)
+    }
+    var extra = eventExtra(payload: payload, callId: callId)
+    extra["outcomeReason"] = Self.outcomeRemoteCancelled
+    emit(callId: callId, type: "ended", extra: extra)
+    return true
+  }
+
+  /// PushKit terminates apps that receive a VoIP push without reporting a call,
+  /// so a push for an already-cancelled call is reported and ended immediately.
+  private func reportAndEndRemotelyCancelledIncomingCall(_ payload: CallPayload) {
+    let uuid = UUID()
+    let update = CXCallUpdate()
+    update.localizedCallerName = payload.callerName
+    update.remoteHandle = CXHandle(type: .generic, value: payload.handle)
+    update.hasVideo = payload.callType == "video"
+    provider.reportNewIncomingCall(with: uuid, update: update) { [weak self] error in
+      guard error == nil else { return }
+      self?.provider.reportCall(with: uuid, endedAt: Date(), reason: .remoteEnded)
+    }
+  }
+
   func endCall(callId: String) {
     stopRingback(callId: callId)
     guard let uuid = uuidByCallId[callId] else {
@@ -278,6 +362,10 @@ final class IOSCallManager {
   }
 
   func confirmAcceptedCall(callId: String) -> Bool {
+    if isRemotelyCancelledBeforeConnect(callId: callId) {
+      closeRemotelyCancelledCall(callId: callId)
+      return false
+    }
     guard pendingAcceptedCallIds.contains(callId) || confirmedAcceptedCallIds.contains(callId) else {
       return false
     }
@@ -350,6 +438,10 @@ final class IOSCallManager {
   }
 
   func declineCall(callId: String) -> Bool {
+    if isRemotelyCancelledBeforeConnect(callId: callId) {
+      // The caller already hung up: close silently, report no decline.
+      return closeRemotelyCancelledCall(callId: callId)
+    }
     guard let uuid = uuidByCallId[callId], payloadStore[callId] != nil else {
       return false
     }
@@ -366,6 +458,11 @@ final class IOSCallManager {
   }
 
   func markMissed(callId: String, extra: [String: Any]? = nil) {
+    if isRemotelyCancelledBeforeConnect(callId: callId) {
+      // Remote cancellation is silent: never surface missed-call UI for it.
+      closeRemotelyCancelledCall(callId: callId)
+      return
+    }
     let payload = payloadStore[callId]
     let missedExtra = eventExtra(payload: payload, fallbackExtra: extra)
     cancelTimeout(callId: callId)
@@ -413,6 +510,10 @@ final class IOSCallManager {
 
   func activeCallEventSnapshots() -> [[String: Any]] {
     activeCallRegistry.activeCallIds().compactMap { callId in
+      if isRemotelyCancelledBeforeConnect(callId: callId) {
+        closeRemotelyCancelledCall(callId: callId)
+        return nil
+      }
       let payload = payloadStore[callId]
       if let payload, isIncomingRingingCall(callId: callId),
          !reconcileIncomingTimeout(callId: callId, payload: payload) {
@@ -448,6 +549,10 @@ final class IOSCallManager {
 
   func syncActiveCallsToEvents() {
     for callId in activeCallRegistry.activeCallIds() {
+      if isRemotelyCancelledBeforeConnect(callId: callId) {
+        closeRemotelyCancelledCall(callId: callId)
+        continue
+      }
       let payload = payloadStore[callId]
       if let payload, isIncomingRingingCall(callId: callId),
          !reconcileIncomingTimeout(callId: callId, payload: payload) {
@@ -477,6 +582,10 @@ final class IOSCallManager {
 
   func handleAccept(uuid: UUID) {
     guard let callId = callIdByUuid[uuid], uuidByCallId[callId] == uuid else { return }
+    if isRemotelyCancelledBeforeConnect(callId: callId) {
+      closeRemotelyCancelledCall(callId: callId)
+      return
+    }
     let payload = payloadStore[callId]
     if let payload, !reconcileIncomingTimeout(callId: callId, payload: payload, rescheduleIfPending: false) {
       return
@@ -512,6 +621,10 @@ final class IOSCallManager {
 
   func handleEnd(uuid: UUID, reason: CXCallEndedReason?) {
     guard let callId = callIdByUuid[uuid], uuidByCallId[callId] == uuid else { return }
+    if isRemotelyCancelledBeforeConnect(callId: callId) {
+      closeRemotelyCancelledCall(callId: callId)
+      return
+    }
     let payload = payloadStore[callId]
     let isTimeout = reason == .unanswered
     let wasIncomingDecline = !isTimeout && isIncomingRingingCall(callId: callId)
@@ -603,6 +716,10 @@ final class IOSCallManager {
       return
     }
     let payload = snapshot.payload
+    if snapshot.connectedAtMs == nil, remoteCancellationStore.contains(callId: payload.callId) {
+      ongoingCallStore.clear(callId: payload.callId)
+      return
+    }
     guard activeCallRegistry.tryStart(callId: payload.callId) else {
       ongoingCallStore.clear(callId: payload.callId)
       return
@@ -643,6 +760,12 @@ final class IOSCallManager {
       return
     }
     let payload = snapshot.payload
+    if isRemotelyCancelledBeforeConnect(callId: payload.callId) {
+      closeRemotelyCancelledCall(callId: payload.callId)
+      // CallKit may still hold this UUID from before the relaunch.
+      provider.reportCall(with: snapshot.uuid, endedAt: Date(), reason: .remoteEnded)
+      return
+    }
     let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
     let expiresAtMs = snapshot.expiresAtMs
     if payloadStore[payload.callId] != nil {
@@ -879,6 +1002,10 @@ final class IOSCallManager {
     if pendingAcceptedCallIds.contains(callId) || confirmedAcceptedCallIds.contains(callId) {
       return
     }
+    if isRemotelyCancelledBeforeConnect(callId: callId) {
+      closeRemotelyCancelledCall(callId: callId)
+      return
+    }
     let resolvedPayload = payloadStore[callId] ?? payload ?? fallbackPayload(callId: callId)
     payloadStore[callId] = resolvedPayload
     cancelTimeout(callId: callId)
@@ -1066,7 +1193,7 @@ final class IOSCallManager {
 
   private func activeIncomingCallIdForOpenLaunch() -> String? {
     activeCallRegistry.activeCallIds().first { callId in
-      guard let payload = payloadStore[callId] else {
+      guard let payload = payloadStore[callId], !isRemotelyCancelledBeforeConnect(callId: callId) else {
         return false
       }
       guard reconcileIncomingTimeout(callId: callId, payload: payload) else {
@@ -1081,6 +1208,7 @@ final class IOSCallManager {
   private func activeOngoingCallIdForOpenLaunch() -> String? {
     activeCallRegistry.activeCallIds().first { callId in
       payloadStore[callId] != nil &&
+        !isRemotelyCancelledBeforeConnect(callId: callId) &&
         (confirmedAcceptedCallIds.contains(callId) || outgoingCallIds.contains(callId))
     }
   }

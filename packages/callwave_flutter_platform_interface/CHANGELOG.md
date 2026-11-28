@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `CallwaveFlutterPlatform.cancelCallRemotely` and `isCallRemotelyCancelled`, with defaults that record nothing and return `false`.
+
+
 ## [0.4.0] - 2026-11-04
 
 ### Added

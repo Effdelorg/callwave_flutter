@@ -377,6 +377,59 @@ final call = CallData(
 If you do not provide it, Android falls back to the default
 `callerName (handle)` text. iOS ignores this key.
 
+## Remote Cancellation
+
+When the caller hangs up before the call connects, your backend typically sends a
+silent push (for example `call_cancelled`). Pass its call ID to the plugin from any
+isolate, including a background messaging handler that never called `configure`:
+
+```dart
+await CallwaveFlutter.instance.cancelCallRemotely(callId);
+```
+
+While the call is ringing or connecting this stops the ringtone, closes the native
+incoming UI and the Flutter `CallSession`, and emits one `ended` event with
+`CallEventExtraKeys.outcomeReason == CallEventExtraKeys.outcomeReasonRemoteCancelled`.
+No missed-call notification is shown. A call that already connected is left alone;
+end it through your normal hangup flow.
+
+The cancellation is remembered natively for 24 hours and shared across isolates, so
+it also works when it arrives before the incoming push: a later `showIncomingCall`,
+accept, or cold-start restore for that ID is suppressed. Repeating it has no effect,
+and other call IDs are never touched.
+
+Skip your backend hangup request for these calls in your engine:
+
+```dart
+@override
+Future<void> onEndCall(CallSession session) async {
+  if (session.isRemotelyCancelled) return; // the other side already ended it
+  await api.endCall(session.callId);
+}
+```
+
+When the app opens or resumes, apply cancellations recorded by another isolate:
+
+```dart
+await CallwaveFlutter.instance.reconcileRemoteCancellations();
+```
+
+Use `isCallRemotelyCancelled(callId)` to query the record, or
+`reconcileRemoteCancellation(callId)` for a single call. Reconciling ends the local
+`CallSession` (so `onEndCall` runs with `isRemotelyCancelled == true`), but
+`CallwaveFlutter.instance.events` only emits `ended` if the native call was still
+open. Rely on the session or engine hook, not the event stream, for this path.
+
+A cancellation that races the call connecting is decided by which reaches the
+native layer first: once your engine reports the call connected (and the plugin
+syncs that to native), later cancellations are ignored.
+
+**iOS:** PushKit requires every VoIP push to report a call, so an incoming push that
+arrives after its cancellation is still reported to CallKit and ended at once (it may
+flash briefly). Silent (`content-available`) pushes can be delayed or dropped by iOS,
+especially if the user force-quit the app, so the call may keep ringing until its
+timeout if the cancellation never arrives.
+
 ## One-to-One Split-to-PiP Builders
 
 For one-to-one connected video, you can inject remote/local RTC widgets:

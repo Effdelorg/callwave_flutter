@@ -6,18 +6,31 @@ public class CallwaveFlutterPlugin: NSObject, FlutterPlugin, FlutterStreamHandle
   private static var backgroundFlutterPluginRegistrant:
     ((FlutterPluginRegistry) -> Void)?
 
-  private let eventBridge = EventStreamBridge(bufferStore: EventBufferStore())
-  private let notificationDelegateProxy = NotificationDelegateProxy()
-  private lazy var callManager = IOSCallManager(
-    eventBridge: eventBridge,
+  // One CallKit provider and call state per process, shared by every Flutter
+  // engine (main UI engine and background engines), like Android's
+  // CallwaveRuntime. A second CXProvider would not own the reported call.
+  // Created on first plugin registration, which happens on the main thread.
+  private static let sharedEventBridge = EventStreamBridge(bufferStore: EventBufferStore())
+  private static let sharedCallManager = IOSCallManager(
+    eventBridge: sharedEventBridge,
     activeCallRegistry: ActiveCallRegistry()
   )
+  private static let sharedNotificationDelegateProxy = NotificationDelegateProxy()
+  private static var attachedEngineCount = 0
+
+  private var eventBridge: EventStreamBridge { Self.sharedEventBridge }
+  private var callManager: IOSCallManager { Self.sharedCallManager }
   private lazy var methodHandler = CallwaveMethodHandler(callManager: callManager)
+  private var eventSinkToken: Int?
+  /// Whether this engine listened to call events (drives call UI). Headless
+  /// background engines never do.
+  private var isUiEngine = false
 
   public static func register(with registrar: FlutterPluginRegistrar) {
     let instance = CallwaveFlutterPlugin()
     registrar.publish(instance)
-    instance.installNotificationHandling()
+    attachedEngineCount += 1
+    installNotificationHandling()
 
     let methodChannel = FlutterMethodChannel(
       name: "callwave_flutter/methods",
@@ -91,11 +104,14 @@ public class CallwaveFlutterPlugin: NSObject, FlutterPlugin, FlutterStreamHandle
     return components.joined(separator: "_")
   }
 
-  private func installNotificationHandling() {
-    notificationDelegateProxy.responseHandler = { [weak self] response in
-      self?.callManager.handleNotificationResponse(response: response) ?? false
+  private static func installNotificationHandling() {
+    // Installed once: a second proxy would chain to the first and handle each
+    // notification response twice.
+    guard sharedNotificationDelegateProxy.responseHandler == nil else { return }
+    sharedNotificationDelegateProxy.responseHandler = { response in
+      sharedCallManager.handleNotificationResponse(response: response)
     }
-    notificationDelegateProxy.install()
+    sharedNotificationDelegateProxy.install()
   }
 
   public func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
@@ -103,16 +119,26 @@ public class CallwaveFlutterPlugin: NSObject, FlutterPlugin, FlutterStreamHandle
   }
 
   public func onListen(withArguments arguments: Any?, eventSink events: @escaping FlutterEventSink) -> FlutterError? {
-    eventBridge.attach(events)
+    eventBridge.detach(token: eventSinkToken)
+    eventSinkToken = eventBridge.attach(events)
+    isUiEngine = true
     return nil
   }
 
   public func detachFromEngine(for registrar: FlutterPluginRegistrar) {
-    callManager.stopOutgoingRingback()
+    eventBridge.detach(token: eventSinkToken)
+    eventSinkToken = nil
+    Self.attachedEngineCount = max(Self.attachedEngineCount - 1, 0)
+    // The call manager is process-wide: a background engine going away must not
+    // stop ringback for the call another engine is showing.
+    if isUiEngine || Self.attachedEngineCount == 0 {
+      callManager.stopOutgoingRingback()
+    }
   }
 
   public func onCancel(withArguments arguments: Any?) -> FlutterError? {
-    eventBridge.detach()
+    eventBridge.detach(token: eventSinkToken)
+    eventSinkToken = nil
     return nil
   }
 }

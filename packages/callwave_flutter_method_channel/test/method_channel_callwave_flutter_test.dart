@@ -67,6 +67,41 @@ void main() {
     expect(args[PayloadCodec.keyPostCallBehavior], 'backgroundOnEnded');
   });
 
+  test('remote cancellation methods send callId and decode booleans',
+      () async {
+    const channel = MethodChannel('callwave_flutter/methods');
+    final calls = <MethodCall>[];
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (call) async {
+      calls.add(call);
+      switch (call.method) {
+        case 'cancelCallRemotely':
+          return true;
+        case 'isCallRemotelyCancelled':
+          return null;
+      }
+      return null;
+    });
+    addTearDown(
+      () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, null),
+    );
+
+    final plugin = MethodChannelCallwaveFlutter();
+    expect(await plugin.cancelCallRemotely('c-remote'), isTrue);
+    expect(await plugin.isCallRemotelyCancelled('c-remote'), isFalse);
+
+    expect(calls.map((call) => call.method), <String>[
+      'initialize',
+      'cancelCallRemotely',
+      'isCallRemotelyCancelled',
+    ]);
+    for (final call in calls.skip(1)) {
+      final args = call.arguments as Map<dynamic, dynamic>;
+      expect(args[PayloadCodec.keyCallId], 'c-remote');
+    }
+  });
+
   test('confirmAcceptedCall sends method channel payload', () async {
     const channel = MethodChannel('callwave_flutter/methods');
     final calls = <MethodCall>[];

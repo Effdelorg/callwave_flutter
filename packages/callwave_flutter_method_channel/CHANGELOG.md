@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Remote cancellation on Android and iOS: a persisted record (24-hour TTL) shared by every engine in the process, checked before incoming presentation, accept/decline handling, accept confirmation, timeouts, missed-call marking, and restoration. Cancelled calls end without missed-call UI; iOS reports `.remoteEnded` to CallKit.
+- iOS: an incoming call shown after its cancellation is still reported to CallKit and ended immediately, as PushKit requires.
+
+### Fixed
+
+- Android: tearing down one Flutter engine (such as a background messaging isolate) no longer cuts off another engine's event listener.
+- Android: the lock-screen incoming activity closes when its call is remotely cancelled.
+- iOS: a call ended before CallKit finished presenting it is no longer persisted or given a timeout.
+- iOS: every Flutter engine in the process now shares one CallKit provider and call state (matching Android). A background engine no longer creates a second `CXProvider`, restores a duplicate of the live call, or handles notification responses twice.
+- Android and iOS: tearing down a background engine no longer stops another engine's outgoing ringback or clears its activity.
+- Android: an event a failing listener could not take is delivered to the previous listener instead of waiting in the buffer.
+
+
 ## [0.4.0] - 2026-11-04
 
 ### Added
