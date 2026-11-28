@@ -160,6 +160,21 @@ class CallwaveMethodHandler(
                 result.success(null)
             }
 
+            "cancelCallRemotely", "isCallRemotelyCancelled" -> {
+                val callId = call.argument<String>(CallwaveConstants.EXTRA_CALL_ID)
+                if (callId.isNullOrBlank()) {
+                    result.error("invalid_call_id", "callId is required", null)
+                    return
+                }
+                result.success(
+                    if (call.method == "cancelCallRemotely") {
+                        callManager.cancelCallRemotely(callId)
+                    } else {
+                        callManager.isCallRemotelyCancelled(callId)
+                    },
+                )
+            }
+
             "syncCallConnectedState" -> {
                 val callId = call.argument<String>(CallwaveConstants.EXTRA_CALL_ID)
                 val connectedAtMs =

@@ -164,6 +164,26 @@ class MethodChannelCallwaveFlutter extends CallwaveFlutterPlatform {
   }
 
   @override
+  Future<bool> cancelCallRemotely(String callId) async {
+    await initialize();
+    final cancelled = await _methodChannel.invokeMethod<bool>(
+      'cancelCallRemotely',
+      <String, dynamic>{PayloadCodec.keyCallId: callId},
+    );
+    return cancelled ?? false;
+  }
+
+  @override
+  Future<bool> isCallRemotelyCancelled(String callId) async {
+    await initialize();
+    final cancelled = await _methodChannel.invokeMethod<bool>(
+      'isCallRemotelyCancelled',
+      <String, dynamic>{PayloadCodec.keyCallId: callId},
+    );
+    return cancelled ?? false;
+  }
+
+  @override
   Future<void> syncCallConnectedState(
     String callId, {
     required int connectedAtMs,

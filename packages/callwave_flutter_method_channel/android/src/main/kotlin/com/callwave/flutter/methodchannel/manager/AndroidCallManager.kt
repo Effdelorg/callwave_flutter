@@ -34,6 +34,7 @@ class AndroidCallManager(
     private val pendingStartupActionStore = PendingStartupActionStore(context)
     private val incomingCallStore = IncomingCallStore(context)
     private val ongoingCallStore = OngoingCallStore(context)
+    private val remoteCancellationStore = RemoteCancellationStore(context)
     private val incomingRingtoneController = IncomingRingtoneController(context)
     private val outgoingRingbackController = OutgoingRingbackController()
     private val outgoingRingbackReadiness = OutgoingRingbackReadiness()
@@ -79,6 +80,10 @@ class AndroidCallManager(
             TAG,
             "showIncomingCall(callId=${payload.callId}, strategy=${payload.incomingAcceptStrategy})",
         )
+        if (remoteCancellationStore.contains(payload.callId)) {
+            Log.d(TAG, "showIncomingCall suppressed for ${payload.callId}: remotely cancelled.")
+            return
+        }
         if (!activeCallRegistry.tryStart(payload.callId)) {
             emitEvent(payload.callId, CallwaveConstants.EVENT_DECLINED, payload.extra)
             return
@@ -197,6 +202,66 @@ class AndroidCallManager(
         outgoingRingbackController.start(callId, payload.maxRingbackSeconds * 1000L)
     }
 
+    /**
+     * Records [callId] as remotely cancelled and silently closes it while it is
+     * ringing or connecting. A connected call is left alone and not recorded.
+     *
+     * Returns true only when an active pre-connect call was closed now.
+     */
+    fun cancelCallRemotely(callId: String): Boolean {
+        if (connectedAtByCallId.containsKey(callId)) {
+            Log.d(TAG, "cancelCallRemotely ignored for $callId: call already connected.")
+            return false
+        }
+        remoteCancellationStore.record(callId)
+        return closeRemotelyCancelledCall(callId)
+    }
+
+    fun isCallRemotelyCancelled(callId: String): Boolean =
+        remoteCancellationStore.contains(callId)
+
+    /** True when [callId] is recorded as remotely cancelled and has not connected. */
+    private fun isRemotelyCancelledBeforeConnect(callId: String): Boolean {
+        return !connectedAtByCallId.containsKey(callId) &&
+            remoteCancellationStore.contains(callId)
+    }
+
+    /**
+     * Closes [callId] without missed-call UI or post-call behavior. Emits one
+     * `ended` event only when the call was still active.
+     */
+    private fun closeRemotelyCancelledCall(callId: String): Boolean {
+        if (connectedAtByCallId.containsKey(callId)) {
+            return false
+        }
+        val isActive = activeCallRegistry.contains(callId) || payloadStore.containsKey(callId)
+        if (!isActive) {
+            // Drop leftovers from an earlier process: persisted snapshot, alarm,
+            // notification, and lock-screen UI. Keep another call's service alive.
+            cancelIncomingTimeouts(callId, clearPersistedState = true)
+            notificationManager.dismissIncoming(
+                callId = callId,
+                stopForegroundService = activeCallRegistry.getActiveCallIds().isEmpty(),
+            )
+            FullScreenCallActivity.finishForCall(callId)
+            return false
+        }
+        Log.d(TAG, "Closing remotely cancelled call $callId.")
+        val payload = payloadStore.remove(callId)
+            ?: incomingCallStore.restore()?.takeIf { it.payload.callId == callId }?.payload
+        clearCallRuntimeState(callId, dismissMissed = true)
+        FullScreenCallActivity.finishForCall(callId)
+        val extra = eventExtra(
+            payload = payload,
+            fallbackExtra = null,
+            callId = callId,
+        ).toMutableMap().apply {
+            put(CallwaveConstants.EXTRA_OUTCOME_REASON, CallwaveConstants.OUTCOME_REMOTE_CANCELLED)
+        }
+        emitEvent(callId, CallwaveConstants.EVENT_ENDED, extra)
+        return true
+    }
+
     fun endCall(callId: String) {
         clearCallRuntimeState(callId, dismissMissed = true)
         val extra = payloadStore.remove(callId)?.extra
@@ -206,6 +271,11 @@ class AndroidCallManager(
 
     fun markMissed(callId: String, extra: Map<String, Any?>? = null) {
         Log.d(TAG, "markMissed(callId=$callId)")
+        if (isRemotelyCancelledBeforeConnect(callId)) {
+            // Remote cancellation is silent: never surface missed-call UI for it.
+            closeRemotelyCancelledCall(callId)
+            return
+        }
         val payload = payloadStore.remove(callId) ?: fallbackPayload(callId)
         val missedExtra = eventExtra(
             payload = payload,
@@ -232,6 +302,10 @@ class AndroidCallManager(
     }
 
     fun confirmAcceptedCall(callId: String): Boolean {
+        if (isRemotelyCancelledBeforeConnect(callId)) {
+            closeRemotelyCancelledCall(callId)
+            return false
+        }
         if (!pendingAcceptedCalls.contains(callId) && !confirmedAcceptedCalls.contains(callId)) {
             return false
         }
@@ -344,6 +418,10 @@ class AndroidCallManager(
         }
 
         val callId = intent.getStringExtra(CallwaveConstants.EXTRA_CALL_ID) ?: return false
+        if (isRemotelyCancelledBeforeConnect(callId)) {
+            closeRemotelyCancelledCall(callId)
+            return true
+        }
         if (pendingAcceptedCalls.contains(callId) || confirmedAcceptedCalls.contains(callId)) {
             return true
         }
@@ -414,6 +492,11 @@ class AndroidCallManager(
             "onAccept(callId=$callId, hasFallbackPayload=${fallbackPayload != null}, " +
                 "requireBackgroundValidation=$requireBackgroundValidationForValidatedAccept)",
         )
+        if (isRemotelyCancelledBeforeConnect(callId)) {
+            Log.d(TAG, "onAccept ignored for $callId because it was remotely cancelled.")
+            closeRemotelyCancelledCall(callId)
+            return AcceptResult.IGNORED
+        }
         val resolvedPayload = payloadStore[callId] ?: fallbackPayload
         if (resolvedPayload != null && !reconcileIncomingTimeout(callId, resolvedPayload, rescheduleIfPending = false)) {
             Log.d(TAG, "onAccept ignored for $callId because the incoming call already expired.")
@@ -592,6 +675,12 @@ class AndroidCallManager(
         requireBackgroundDeclineReport: Boolean = false,
         onBackgroundDeclineResolved: (() -> Unit)? = null,
     ) {
+        if (isRemotelyCancelledBeforeConnect(callId)) {
+            // Nothing to report: the caller already hung up.
+            closeRemotelyCancelledCall(callId)
+            onBackgroundDeclineResolved?.invoke()
+            return
+        }
         val resolvedPayload = payloadStore[callId] ?: fallbackPayload
         if (resolvedPayload != null && !reconcileIncomingTimeout(callId, resolvedPayload, rescheduleIfPending = false)) {
             onBackgroundDeclineResolved?.invoke()
@@ -617,6 +706,10 @@ class AndroidCallManager(
     }
 
     fun onTimeout(callId: String) {
+        if (isRemotelyCancelledBeforeConnect(callId)) {
+            closeRemotelyCancelledCall(callId)
+            return
+        }
         val payload = payloadStore[callId] ?: incomingCallStore.restore()
             ?.takeIf { it.payload.callId == callId }
             ?.payload
@@ -747,6 +840,10 @@ class AndroidCallManager(
         val snapshots = mutableListOf<Map<String, Any?>>()
         val activeCallIds = activeCallRegistry.getActiveCallIds()
         for (callId in activeCallIds) {
+            if (isRemotelyCancelledBeforeConnect(callId)) {
+                closeRemotelyCancelledCall(callId)
+                continue
+            }
             if (pendingDeclinedCalls.contains(callId)) {
                 continue
             }
@@ -797,6 +894,10 @@ class AndroidCallManager(
     fun syncActiveCallsToEvents() {
         val activeCallIds = activeCallRegistry.getActiveCallIds()
         for (callId in activeCallIds) {
+            if (isRemotelyCancelledBeforeConnect(callId)) {
+                closeRemotelyCancelledCall(callId)
+                continue
+            }
             if (pendingDeclinedCalls.contains(callId)) {
                 continue
             }
@@ -998,6 +1099,11 @@ class AndroidCallManager(
     private fun restorePersistedOngoingCall() {
         val snapshot = ongoingCallStore.restore() ?: return
         val payload = snapshot.payload
+        if (snapshot.connectedAtMs == null && remoteCancellationStore.contains(payload.callId)) {
+            ongoingCallStore.clear(payload.callId)
+            closeRemotelyCancelledCall(payload.callId)
+            return
+        }
         if (!activeCallRegistry.tryStart(payload.callId)) {
             ongoingCallStore.clear(payload.callId)
             return
@@ -1034,6 +1140,10 @@ class AndroidCallManager(
         val snapshot = incomingCallStore.restore() ?: return
         val payload = snapshot.payload
         val callId = payload.callId
+        if (isRemotelyCancelledBeforeConnect(callId)) {
+            closeRemotelyCancelledCall(callId)
+            return
+        }
         if (payloadStore[callId] != null) {
             persistIncomingDeadline(payload, snapshot.expiresAtMs)
             if (reconcileIncomingTimeout(callId, payload, snapshot.expiresAtMs)) {
@@ -1145,6 +1255,10 @@ class AndroidCallManager(
     }
 
     private fun expireIncomingCall(callId: String, fallbackPayload: CallPayload?) {
+        if (isRemotelyCancelledBeforeConnect(callId)) {
+            closeRemotelyCancelledCall(callId)
+            return
+        }
         if (pendingAcceptedCalls.contains(callId) || confirmedAcceptedCalls.contains(callId)) {
             return
         }

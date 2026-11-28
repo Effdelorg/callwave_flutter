@@ -37,7 +37,7 @@ Example app: `cd packages/callwave_flutter/example && flutter run`
 
 ## Architecture
 
-Public API is `CallwaveFlutter.instance` (`showIncomingCall()`, `showOutgoingCall()`, `endCall()`, `markMissed()`, `Stream<CallEvent> events`). It converts public models to DTOs, then the method channel talks to native code.
+Public API is `CallwaveFlutter.instance` (`showIncomingCall()`, `showOutgoingCall()`, `endCall()`, `markMissed()`, `cancelCallRemotely()`, `Stream<CallEvent> events`). It converts public models to DTOs, then the method channel talks to native code.
 
 ```
 App → CallwaveFlutter (public models) → CallwaveFlutterPlatform (DTOs)
@@ -66,6 +66,10 @@ Both platforms persist events to disk when the Flutter engine is not attached:
 - Android: `SharedPreferences` as `JSONArray`; iOS: `UserDefaults` as `[Data]`
 - Max 50 events, 10-minute TTL, deduplication by `"callId|type|secondBucket"`
 - On `onListen`, buffered events flush in order
+
+### Remote Cancellation
+
+`cancelCallRemotely(callId)` persists the ID in `RemoteCancellationStore` (Android `SharedPreferences`, iOS `UserDefaults`; 24h TTL, max 100) and silently closes the call if it has not connected. Both managers check the record before incoming presentation, accept/confirm, timeout, `markMissed`, and restoration. iOS must still report a cancelled incoming push to CallKit and end it immediately (PushKit rule).
 
 ### Call Exclusivity
 

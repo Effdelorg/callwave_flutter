@@ -18,6 +18,21 @@ object CallwaveRuntime {
     lateinit var eventSinkBridge: EventSinkBridge
         private set
 
+    private var attachedEngineCount = 0
+
+    /** Counts Flutter engines (main UI or background isolates) using the plugin. */
+    @Synchronized
+    fun onEngineAttached() {
+        attachedEngineCount += 1
+    }
+
+    /** Returns how many engines are still attached after this one detaches. */
+    @Synchronized
+    fun onEngineDetached(): Int {
+        attachedEngineCount = (attachedEngineCount - 1).coerceAtLeast(0)
+        return attachedEngineCount
+    }
+
     fun ensureInitialized(context: Context) {
         if (initialized) {
             return

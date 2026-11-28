@@ -84,6 +84,22 @@ abstract class CallwaveFlutterPlatform extends PlatformInterface {
   /// rejections (e.g. `outcomeReason`).
   Future<void> markMissed(String callId, {Map<String, dynamic>? extra});
 
+  /// Records [callId] as cancelled by the remote party and closes it silently
+  /// while it is still ringing or connecting.
+  ///
+  /// The record persists across isolates and process restarts so a later
+  /// incoming presentation, accept confirmation, or restoration for the same
+  /// [callId] is suppressed. A call that already connected is left alone and
+  /// not recorded.
+  ///
+  /// Returns `true` only when an active pre-connect native call was closed by
+  /// this invocation (which emits one `ended` event with outcome reason
+  /// `remote_cancelled`). Default: records nothing and returns `false`.
+  Future<bool> cancelCallRemotely(String callId) async => false;
+
+  /// Whether [callId] has a remote cancellation record. Default: `false`.
+  Future<bool> isCallRemotelyCancelled(String callId) async => false;
+
   /// Persists the connected timestamp for an active ongoing call so the
   /// platform can restore timer continuity after process death.
   Future<void> syncCallConnectedState(

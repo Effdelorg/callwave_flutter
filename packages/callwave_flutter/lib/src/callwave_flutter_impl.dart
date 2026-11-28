@@ -379,6 +379,85 @@ class CallwaveFlutter {
     return _platform.markMissed(callId, extra: extra);
   }
 
+  /// Stops [callId] because the remote party hung up before it connected,
+  /// for example when the app receives a silent `call_cancelled` push.
+  ///
+  /// While the call is ringing or connecting this stops the ringtone, closes
+  /// the native incoming UI (Android notification / full-screen activity, iOS
+  /// CallKit) and the Flutter [CallSession], and emits a single
+  /// [CallEventType.ended] event whose [CallEventExtraKeys.outcomeReason] is
+  /// [CallEventExtraKeys.outcomeReasonRemoteCancelled]. No missed-call
+  /// notification is shown and post-call behavior is not applied.
+  ///
+  /// The cancellation is remembered natively, shared by every isolate, and
+  /// checked before incoming presentation, accept confirmation, and
+  /// restoration, so it also works when the cancellation arrives before the
+  /// incoming push. Safe to call from a background messaging isolate without
+  /// [configure].
+  ///
+  /// A call that already connected is left alone and not recorded: end it
+  /// through the ordinary hangup flow. Repeated calls have no further effect.
+  ///
+  /// Returns `true` when an active call was closed by this call.
+  ///
+  /// On iOS, an incoming call shown later for a cancelled [callId] is still
+  /// reported to CallKit and ended immediately, because PushKit requires every
+  /// VoIP push to report a call.
+  Future<bool> cancelCallRemotely(String callId) async {
+    final session = _sessions[callId];
+    if (session != null && !session.isEnded && _hasConnected(session)) {
+      return false;
+    }
+    final closedNatively = await _platform.cancelCallRemotely(callId);
+    final closedSession = await _closeSessionIfRemotelyCancelled(callId);
+    return closedNatively || closedSession;
+  }
+
+  /// Whether [callId] was recorded by [cancelCallRemotely] (in any isolate).
+  Future<bool> isCallRemotelyCancelled(String callId) {
+    return _platform.isCallRemotelyCancelled(callId);
+  }
+
+  /// Applies a recorded remote cancellation to [callId] if it has not
+  /// connected, closing its pre-connect [CallSession] and native call.
+  ///
+  /// Use when the cancellation may have been recorded by another isolate.
+  /// Returns `true` when [callId] is remotely cancelled and not connected.
+  ///
+  /// The local session ends with [CallSession.isRemotelyCancelled] set and
+  /// [CallwaveEngine.onEndCall] runs. [events] emits an `ended` event only if
+  /// the native call was still active; if the native call already closed and
+  /// its event went to another isolate, nothing new is emitted here.
+  Future<bool> reconcileRemoteCancellation(String callId) async {
+    if (_isConnectedSession(callId)) {
+      return false;
+    }
+    if (!await _platform.isCallRemotelyCancelled(callId)) {
+      return false;
+    }
+    if (_isConnectedSession(callId)) {
+      return false;
+    }
+    // Idempotent: closes the native call only if it is still pre-connect.
+    await _platform.cancelCallRemotely(callId);
+    await _closeSessionIfRemotelyCancelled(callId);
+    return !_isConnectedSession(callId);
+  }
+
+  /// Runs [reconcileRemoteCancellation] for every current session and native
+  /// call. Call when the app opens or resumes. See [reconcileRemoteCancellation]
+  /// for when [events] emits.
+  Future<void> reconcileRemoteCancellations() async {
+    final callIds = <String>{
+      for (final session in _sessions.values)
+        if (!session.isEnded) session.callId,
+      ...await getActiveCallIds(),
+    };
+    for (final callId in callIds) {
+      await reconcileRemoteCancellation(callId);
+    }
+  }
+
   Future<List<String>> getActiveCallIds() {
     return _platform.getActiveCallIds();
   }
@@ -652,6 +731,12 @@ class CallwaveFlutter {
     CallSession session, {
     Map<String, dynamic>? extra,
   }) async {
+    // A remote cancellation (possibly recorded by another isolate) must stay
+    // silent instead of turning a failed accept into a missed call.
+    if (await _closeSessionIfRemotelyCancelled(session.callId) ||
+        session.isEnded) {
+      return;
+    }
     try {
       await markMissed(session.callId, extra: extra);
     } catch (error, stackTrace) {
@@ -661,6 +746,47 @@ class CallwaveFlutter {
         session.reportEnded();
       }
     }
+  }
+
+  bool _hasConnected(CallSession session) {
+    return session.connectedAt != null ||
+        session.state == CallSessionState.connected ||
+        session.state == CallSessionState.reconnecting;
+  }
+
+  bool _isConnectedSession(String callId) {
+    final session = _sessions[callId];
+    return session != null && !session.isEnded && _hasConnected(session);
+  }
+
+  /// Ends the pre-connect session for [callId] when native records it as
+  /// remotely cancelled. Returns whether a session was closed.
+  Future<bool> _closeSessionIfRemotelyCancelled(String callId) async {
+    final session = _sessions[callId];
+    if (session == null || session.isEnded || _hasConnected(session)) {
+      return false;
+    }
+    final cancelled = await _platform.isCallRemotelyCancelled(callId);
+    // The session may have ended, connected, or been replaced meanwhile.
+    if (!cancelled ||
+        !identical(_sessions[callId], session) ||
+        session.isEnded ||
+        _hasConnected(session)) {
+      return false;
+    }
+    _invalidateAcceptFlow(callId);
+    final event = CallEvent(
+      callId: callId,
+      type: CallEventType.ended,
+      timestamp: DateTime.now(),
+      extra: _mergeExtraMaps(session.callData.extra, <String, dynamic>{
+        CallEventExtraKeys.outcomeReason:
+            CallEventExtraKeys.outcomeReasonRemoteCancelled,
+      }),
+    );
+    _recordTerminalEventType(event);
+    await session.applyNativeEvent(event);
+    return true;
   }
 
   void _onSessionChanged(String callId) {
