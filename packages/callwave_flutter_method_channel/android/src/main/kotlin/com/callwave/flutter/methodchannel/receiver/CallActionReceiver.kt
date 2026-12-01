@@ -91,7 +91,10 @@ class CallActionReceiver : BroadcastReceiver() {
             }
             CallwaveConstants.ACTION_END -> CallwaveRuntime.callManager.endCall(callId)
             CallwaveConstants.ACTION_TIMEOUT -> CallwaveRuntime.callManager.onTimeout(callId)
-            CallwaveConstants.ACTION_CALLBACK -> CallwaveRuntime.callManager.onCallback(callId, extra)
+            CallwaveConstants.ACTION_CALLBACK -> CallwaveRuntime.callManager.onCallback(
+                callId, extra,
+                CallwaveRuntime.callManager.payloadFromActionIntent(intent, callId, extra),
+            )
         }
     }
 

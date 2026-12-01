@@ -68,3 +68,10 @@ xcrun swiftc -module-cache-path /tmp/callwave-swift-module-cache \
   tests/OutgoingRingbackReadinessTests.swift -o /tmp/callwave-ringback-tests
 /tmp/callwave-ringback-tests
 ```
+
+Remote cancellation uses the existing missed-call notification for incoming calls
+before connection, without emitting an additional `missed` terminal event. Pending
+payloads and submission/terminal outcomes are persisted separately from legacy
+cancellation records (24 hours, at most 100 entries). Outgoing cancellations have
+no missed notification. Permission denial and submission errors retain pending work
+for initialization/reconciliation retries; iOS also retries on app activation.

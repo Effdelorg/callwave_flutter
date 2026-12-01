@@ -156,6 +156,21 @@ class CallNotificationManager(
         CallForegroundService.start(context, notificationId, notification)
     }
 
+    /** Returns false when notifications are disabled; callers retain retry data. */
+    fun showMissedCallIfAllowed(
+        payload: CallPayload,
+        contentIntent: PendingIntent,
+        callbackIntent: PendingIntent,
+    ): Boolean {
+        if (!notificationManagerCompat.areNotificationsEnabled()) return false
+        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        if (manager.getNotificationChannel(CallwaveConstants.NOTIFICATION_CHANNEL_ID_MISSED)
+                ?.importance == NotificationManager.IMPORTANCE_NONE
+        ) return false
+        showMissedCall(payload, contentIntent, callbackIntent)
+        return true
+    }
+
     fun showMissedCall(
         payload: CallPayload,
         contentIntent: PendingIntent,
@@ -166,6 +181,7 @@ class CallNotificationManager(
             .setContentTitle("Missed call")
             .setContentText(missedCallNotificationText(payload))
             .setCategory(NotificationCompat.CATEGORY_MISSED_CALL)
+            .setOnlyAlertOnce(true)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setAutoCancel(true)
             .setContentIntent(contentIntent)
