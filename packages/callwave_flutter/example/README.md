@@ -64,6 +64,25 @@ Note: the custom missed text is read from the call payload created by `Incoming`
 
 Note: the custom incoming screen trigger on notification/details tap is Android behavior. iOS uses CallKit system incoming UI.
 
+Remote-cancellation checks (Android and iOS):
+- Show an incoming call, then invoke `cancelCallRemotely(callId)` from your
+  signaling or background push handler. Ringing and call UI should close, and
+  one missed notification should retain the caller details.
+- Repeat cancellation and call `reconcileRemoteCancellations()`. The notification
+  should remain. Dismiss it, then repeat: it must not reappear.
+- Repeat while accepted but still connecting, and while validation is pending.
+  A late validation result must not reopen the call or post another notification.
+- Verify a connected call is unaffected and an outgoing cancellation has no missed
+  notification. A completed decline or timeout must not be replaced by cancellation.
+- Tap the notification body and Call Back, including after process restart, and
+  verify the caller context. Repeat with the app foregrounded, backgrounded, and
+  on the lock screen.
+- Deny notification permission: cancellation must still close the call. Grant
+  permission and reconcile to retry pending notification work.
+- Deliver cancellation before the incoming payload: no ringing; one missed
+  notification appears once the incoming payload arrives. On iOS, CallKit still
+  reports and immediately ends the incoming presentation.
+
 Cold-start example:
 - Trigger `Incoming`.
 - Kill the app (or swipe it away).

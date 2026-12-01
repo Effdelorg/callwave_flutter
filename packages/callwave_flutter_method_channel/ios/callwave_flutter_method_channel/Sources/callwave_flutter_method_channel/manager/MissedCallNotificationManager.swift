@@ -33,7 +33,22 @@ final class MissedCallNotificationManager {
     }
   }
 
-  func showMissedCall(payload: CallPayload) {
+  /// Never requests authorization during cancellation. Denial and submission
+  /// failures leave the caller's persisted notification work pending.
+  func showMissedCallIfAllowed(payload: CallPayload, completion: @escaping (Bool) -> Void) {
+    center.getNotificationSettings { [weak self] settings in
+      guard let self else { completion(false); return }
+      var allowed = settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional
+      if #available(iOS 14.0, *) { allowed = allowed || settings.authorizationStatus == .ephemeral }
+      guard allowed else {
+        completion(false)
+        return
+      }
+      self.showMissedCall(payload: payload, completion: completion)
+    }
+  }
+
+  func showMissedCall(payload: CallPayload, completion: ((Bool) -> Void)? = nil) {
     let content = UNMutableNotificationContent()
     content.title = "Missed call"
     content.body = payload.missedCallNotificationText
@@ -46,7 +61,10 @@ final class MissedCallNotificationManager {
       content: content,
       trigger: nil
     )
-    center.add(request)
+    center.add(request) { error in
+      if let error { NSLog("Callwave missed notification submission failed: %@", error.localizedDescription) }
+      completion?(error == nil)
+    }
   }
 
   func dismissMissedCall(callId: String) {

@@ -1427,10 +1427,46 @@ void main() {
         CallEventExtraKeys.outcomeReasonRemoteCancelled,
       ]);
       expect(fakePlatform.lastMarkedMissedCallId, isNull);
+      expect(fakePlatform.lastClearedCallId, isNull);
       expect(
         await CallwaveFlutter.instance.isCallRemotelyCancelled('rc-ringing'),
         isTrue,
       );
+    });
+
+    test('buffered remote ended events preserve notification state', () async {
+      final engine = _FakeEngine();
+      CallwaveFlutter.instance.setEngine(engine);
+      final session = ringingSession('rc-buffered');
+      final event = platform.CallEventDto(
+        callId: session.callId,
+        type: platform.CallEventType.ended,
+        timestampMs: DateTime.now().millisecondsSinceEpoch,
+        extra: const <String, dynamic>{
+          CallEventExtraKeys.outcomeReason:
+              CallEventExtraKeys.outcomeReasonRemoteCancelled,
+        },
+      );
+      fakePlatform.emit(event);
+      await settle();
+      // Duplicate delivery and a notification tap must not trigger cleanup.
+      fakePlatform.emit(event);
+      fakePlatform.emit(platform.CallEventDto(
+        callId: session.callId,
+        type: platform.CallEventType.missed,
+        timestampMs: DateTime.now().millisecondsSinceEpoch,
+        extra: const <String, dynamic>{
+          CallEventExtraKeys.launchAction:
+              CallEventExtraKeys.launchActionOpenMissedCall,
+        },
+      ));
+      await settle();
+      expect(session.isEnded, isTrue);
+      expect(session.isRemotelyCancelled, isTrue);
+      expect(engine.endCount, 1);
+      expect(engine.lastEndWasRemotelyCancelled, isTrue);
+      expect(fakePlatform.lastClearedCallId, isNull);
+      expect(fakePlatform.lastMarkedMissedCallId, isNull);
     });
 
     test('closes a connecting call', () async {
@@ -1517,7 +1553,7 @@ void main() {
       expect(first, isTrue);
       expect(session.state, CallSessionState.ended);
       expect(session.isRemotelyCancelled, isTrue);
-      expect(fakePlatform.lastClearedCallId, 'rc-other-isolate');
+      expect(fakePlatform.lastClearedCallId, isNull);
       expect(fakePlatform.lastMarkedMissedCallId, isNull);
     });
 
@@ -1534,7 +1570,7 @@ void main() {
       expect(cancelledSession.isRemotelyCancelled, isTrue);
     });
 
-    test('a rejected validation after remote cancellation stays silent',
+    test('a rejected validation preserves remote cancellation notification state',
         () async {
       final decision = Completer<CallAcceptDecision>();
       final sessionFuture = CallwaveFlutter.instance.sessions.first;

@@ -390,13 +390,25 @@ await CallwaveFlutter.instance.cancelCallRemotely(callId);
 While the call is ringing or connecting this stops the ringtone, closes the native
 incoming UI and the Flutter `CallSession`, and emits one `ended` event with
 `CallEventExtraKeys.outcomeReason == CallEventExtraKeys.outcomeReasonRemoteCancelled`.
-No missed-call notification is shown. A call that already connected is left alone;
+An incoming call shows a missed-call notification with its original caller details,
+notification text, tap action and Call Back action. Outgoing cancellations do not
+show a missed notification. A call that already connected is left alone;
 end it through your normal hangup flow.
 
 The cancellation is remembered natively for 24 hours and shared across isolates, so
 it also works when it arrives before the incoming push: a later `showIncomingCall`,
 accept, or cold-start restore for that ID is suppressed. Repeating it has no effect,
-and other call IDs are never touched.
+and other call IDs are never touched. If cancellation reaches the device before
+the incoming payload, the notification waits for that payload; it does not show an
+unknown caller or start ringing. A completed decline, hangup, timeout or missed
+flow is not replaced by a later cancellation.
+
+Notification permission must already be granted. Cancellation never prompts for
+permission. Denied or failed notification submissions remain pending for retry
+on initialization or reconciliation (and app activation on iOS), for up to 24
+hours. Submitted notifications are remembered even after dismissal, so duplicate
+messages and reconciliation do not repost them. As with OS notification APIs,
+a crash between submission and its persisted acknowledgement can cause a retry.
 
 Skip your backend hangup request for these calls in your engine:
 

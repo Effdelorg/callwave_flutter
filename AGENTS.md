@@ -69,7 +69,7 @@ Both platforms persist events to disk when the Flutter engine is not attached:
 
 ### Remote Cancellation
 
-`cancelCallRemotely(callId)` persists the ID in `RemoteCancellationStore` (Android `SharedPreferences`, iOS `UserDefaults`; 24h TTL, max 100) and silently closes the call if it has not connected. Both managers check the record before incoming presentation, accept/confirm, timeout, `markMissed`, and restoration. iOS must still report a cancelled incoming push to CallKit and end it immediately (PushKit rule).
+`cancelCallRemotely(callId)` persists the ID in `RemoteCancellationStore` (Android `SharedPreferences`, iOS `UserDefaults`; 24h TTL, max 100) and closes the call if it has not connected. Incoming cancellations show a missed notification; outgoing cancellations do not. `RemoteCancellationNotificationStore` retains pending payloads, submitted notifications and terminal outcomes (24h TTL, max 100) to prevent duplicate notifications across reconciliation and restarts. Dart remote-cancelled sessions skip native cleanup so the notification survives. Both managers check the record before incoming presentation, accept/confirm, timeout, `markMissed`, and restoration. iOS must still report a cancelled incoming push to CallKit and end it immediately (PushKit rule).
 
 ### Call Exclusivity
 

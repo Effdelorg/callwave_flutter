@@ -386,8 +386,9 @@ class CallwaveFlutter {
   /// the native incoming UI (Android notification / full-screen activity, iOS
   /// CallKit) and the Flutter [CallSession], and emits a single
   /// [CallEventType.ended] event whose [CallEventExtraKeys.outcomeReason] is
-  /// [CallEventExtraKeys.outcomeReasonRemoteCancelled]. No missed-call
-  /// notification is shown and post-call behavior is not applied.
+  /// [CallEventExtraKeys.outcomeReasonRemoteCancelled]. Incoming calls show a
+  /// missed-call notification; outgoing calls do not. Post-call behavior is
+  /// not applied.
   ///
   /// The cancellation is remembered natively, shared by every isolate, and
   /// checked before incoming presentation, accept confirmation, and
@@ -731,8 +732,8 @@ class CallwaveFlutter {
     CallSession session, {
     Map<String, dynamic>? extra,
   }) async {
-    // A remote cancellation (possibly recorded by another isolate) must stay
-    // silent instead of turning a failed accept into a missed call.
+    // Remote cancellation owns notification submission and its ended event.
+    // Do not turn a late validation rejection into a second missed-call flow.
     if (await _closeSessionIfRemotelyCancelled(session.callId) ||
         session.isEnded) {
       return;
@@ -1078,8 +1079,11 @@ class CallwaveFlutter {
             CallEventExtraKeys.outcomeReasonCallkitEndFailed;
   }
 
-  /// Returns false for missed/timeout so native missed-call UI is preserved.
+  /// Preserve native notifications for missed, timeout and remote cancellation.
   bool _shouldClearNativeCallStateOnSessionEnd(String callId) {
+    if (_sessions[callId]?.isRemotelyCancelled == true) {
+      return false;
+    }
     final terminalEventType = _terminalEventTypesByCallId[callId];
     return terminalEventType != CallEventType.missed &&
         terminalEventType != CallEventType.timeout;

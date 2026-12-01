@@ -84,8 +84,9 @@ abstract class CallwaveFlutterPlatform extends PlatformInterface {
   /// rejections (e.g. `outcomeReason`).
   Future<void> markMissed(String callId, {Map<String, dynamic>? extra});
 
-  /// Records [callId] as cancelled by the remote party and closes it silently
-  /// while it is still ringing or connecting.
+  /// Records [callId] as cancelled by the remote party and closes it
+  /// while it is still ringing or connecting. Incoming calls show a missed-call
+  /// notification; outgoing calls do not.
   ///
   /// The record persists across isolates and process restarts so a later
   /// incoming presentation, accept confirmation, or restoration for the same

@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Remote cancellation now shows a missed-call notification for incoming calls before connection. Outgoing and connected calls retain their existing behavior; the API and single `ended` event are unchanged.
+
 ## [0.5.0] - 2026-11-28
 
 ### Added
