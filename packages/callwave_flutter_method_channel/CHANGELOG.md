@@ -7,10 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-02
+
 ### Changed
 
 - Remote cancellation now shows a missed-call notification for incoming calls before connection. Outgoing and connected calls retain their existing behavior; the API and single `ended` event are unchanged.
 - Preserve notifications during Dart/native cleanup and deduplicate submissions across reconciliation, delayed callbacks and process restarts. Retain failed or denied submissions for retry.
+- Require `callwave_flutter_platform_interface: ^0.5.1` and align the iOS podspec version to `0.5.1`.
 
 ## [0.5.0] - 2026-11-28
 
