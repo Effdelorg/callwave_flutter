@@ -94,7 +94,7 @@ Apps using SPM on iOS may need `flutter config --enable-swift-package-manager` f
 
 ```yaml
 dependencies:
-  callwave_flutter: ^0.8.0
+  callwave_flutter: ^0.8.1
 ```
 
 Requires Dart `^3.11.0`, Flutter `>=3.41.0`, Android API 26+, and iOS 13+.
